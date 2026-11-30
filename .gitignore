@@ -1,0 +1,7 @@
+.DS_Store
+
+.idea/
+
+# What `terraform init` leaves in a module checked locally. A module is published as its files alone (modules.yml).
+.terraform/
+.terraform.lock.hcl
