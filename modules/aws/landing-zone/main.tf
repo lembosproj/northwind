@@ -345,9 +345,11 @@ resource "aws_eks_cluster" "this" {
   }
 
   vpc_config {
-    # Nodes live in the private subnets; the public ones exist for the load balancer. Both are given to
-    # the cluster so the controller can place internal and internet-facing load balancers itself.
-    subnet_ids         = concat(aws_subnet.private[*].id, aws_subnet.public[*].id)
+    # Nodes live in the private subnets; the public ones exist for the load balancer. The controller way gives the
+    # cluster both, so the controller can place internal and internet-facing load balancers itself. Auto Mode starts
+    # its nodes in the cluster's subnets, so it gets the private ones only, and finds the public ones for an
+    # internet-facing load balancer by their kubernetes.io/role/elb tag.
+    subnet_ids         = local.auto_mode ? aws_subnet.private[*].id : concat(aws_subnet.private[*].id, aws_subnet.public[*].id)
     security_group_ids = [aws_security_group.node.id]
 
     # Reachable from outside only below production; production is entered through the platform's own path.
