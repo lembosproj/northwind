@@ -69,7 +69,7 @@ Every package starts at 1.0.0 in this history; the seed pins each at the version
 | --- | --- |
 | `charts/service` | 1.0.0 |
 | `charts/worker` | 1.0.0 |
-| `modules/aws/landing-zone` | 1.0.0 |
+| `modules/aws/landing-zone` | 1.1.0 |
 | `modules/aws/namespace` | 1.0.0 |
 | `modules/aws/postgres` | 1.0.0 |
 | `modules/aws/redis` | 1.0.0 |

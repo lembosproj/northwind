@@ -67,6 +67,27 @@ variable "ingress_domain" {
   default     = ""
 }
 
+variable "load_balancing" {
+  description = <<-EOT
+    What gives a component's Ingress its load balancer: `controller` or `auto_mode`.
+
+    `controller` builds a managed node group and one application load balancer with a wildcard record, for the
+    AWS Load Balancer Controller installed in the cluster to fill.
+
+    `auto_mode` turns on EKS Auto Mode: EKS runs the nodes, the volumes and the load balancers itself, so there is no
+    node group and no controller. The module makes the `alb` IngressClass that Auto Mode answers to, and each Ingress
+    gets its own load balancer. Auto Mode makes it internal unless the Ingress asks for
+    `alb.ingress.kubernetes.io/scheme: internet-facing`.
+  EOT
+  type        = string
+  default     = "controller"
+
+  validation {
+    condition     = contains(["controller", "auto_mode"], var.load_balancing)
+    error_message = "load_balancing must be controller or auto_mode."
+  }
+}
+
 variable "irsa_enabled" {
   description = <<-EOT
     Whether to build the cluster's OIDC provider and the IRSA roles that trust it.

@@ -36,15 +36,22 @@ locals {
 
   zones = slice(data.aws_availability_zones.available.names, 0, min(var.availability_zones, length(data.aws_availability_zones.available.names)))
 
+  # Auto Mode runs the nodes and the load balancers itself; the controller way builds both here (see
+  # var.load_balancing).
+  auto_mode = var.load_balancing == "auto_mode"
+
   secret_ref = "${var.name}/kubeconfig"
   domain     = var.ingress_domain != "" ? var.ingress_domain : "${local.slug}.internal"
 
   # The two workloads that need to act on this account from inside the cluster, by the service account each
   # is bound to. Named here rather than inline so the roles and the policy documents cannot drift apart.
-  irsa_service_accounts = {
-    "aws-load-balancer-controller" = "system:serviceaccount:kube-system:aws-load-balancer-controller"
-    "external-dns"                 = "system:serviceaccount:kube-system:external-dns"
-  }
+  # Under Auto Mode, EKS makes the load balancers, so no controller runs in the cluster to need a role.
+  irsa_service_accounts = merge(
+    local.auto_mode ? {} : {
+      "aws-load-balancer-controller" = "system:serviceaccount:kube-system:aws-load-balancer-controller"
+    },
+    { "external-dns" = "system:serviceaccount:kube-system:external-dns" }
+  )
 
   tags = merge(var.tags, {
     "lembos.dev/environment" = var.name
@@ -231,7 +238,8 @@ resource "aws_security_group" "node" {
 
 data "aws_iam_policy_document" "cluster_assume" {
   statement {
-    actions = ["sts:AssumeRole"]
+    # Auto Mode tags what it makes with the cluster's session, so its role may tag the session too.
+    actions = local.auto_mode ? ["sts:AssumeRole", "sts:TagSession"] : ["sts:AssumeRole"]
 
     principals {
       type        = "Service"
@@ -263,6 +271,27 @@ resource "aws_iam_role" "node" {
   tags               = local.tags
 }
 
+# What Auto Mode does with the cluster's role and its nodes': run instances, attach volumes, make load balancers.
+resource "aws_iam_role_policy_attachment" "cluster" {
+  for_each = local.auto_mode ? toset([
+    "AmazonEKSClusterPolicy",
+    "AmazonEKSComputePolicy",
+    "AmazonEKSBlockStoragePolicy",
+    "AmazonEKSLoadBalancingPolicy",
+    "AmazonEKSNetworkingPolicy",
+  ]) : toset([])
+
+  role       = aws_iam_role.cluster.name
+  policy_arn = "arn:aws:iam::aws:policy/${each.value}"
+}
+
+resource "aws_iam_role_policy_attachment" "node" {
+  for_each = local.auto_mode ? toset(["AmazonEKSWorkerNodeMinimalPolicy", "AmazonEC2ContainerRegistryPullOnly"]) : toset([])
+
+  role       = aws_iam_role.node.name
+  policy_arn = "arn:aws:iam::aws:policy/${each.value}"
+}
+
 # ── Cluster ──
 
 resource "aws_eks_cluster" "this" {
@@ -271,6 +300,49 @@ resource "aws_eks_cluster" "this" {
   version  = var.kubernetes_version
 
   enabled_cluster_log_types = local.log_types
+
+  # Auto Mode's three capabilities go on together, as EKS requires, with no add-ons of the old kind and access by
+  # entries only. Left out for the controller way, so a cluster built before load_balancing existed plans no change.
+  bootstrap_self_managed_addons = local.auto_mode ? false : null
+
+  dynamic "access_config" {
+    for_each = local.auto_mode ? [1] : []
+
+    content {
+      authentication_mode                         = "API"
+      bootstrap_cluster_creator_admin_permissions = true
+    }
+  }
+
+  dynamic "compute_config" {
+    for_each = local.auto_mode ? [1] : []
+
+    content {
+      enabled       = true
+      node_pools    = ["general-purpose", "system"]
+      node_role_arn = aws_iam_role.node.arn
+    }
+  }
+
+  dynamic "kubernetes_network_config" {
+    for_each = local.auto_mode ? [1] : []
+
+    content {
+      elastic_load_balancing {
+        enabled = true
+      }
+    }
+  }
+
+  dynamic "storage_config" {
+    for_each = local.auto_mode ? [1] : []
+
+    content {
+      block_storage {
+        enabled = true
+      }
+    }
+  }
 
   vpc_config {
     # Nodes live in the private subnets; the public ones exist for the load balancer. Both are given to
@@ -284,6 +356,9 @@ resource "aws_eks_cluster" "this" {
   }
 
   tags = local.tags
+
+  # The policies outlive the cluster, so EKS can still remove the instances, volumes and load balancers it made.
+  depends_on = [aws_iam_role_policy_attachment.cluster]
 }
 
 # What makes a pod able to assume a role without a static credential. Created here rather than left to a
@@ -305,7 +380,10 @@ resource "aws_iam_openid_connect_provider" "this" {
   tags           = local.tags
 }
 
+# Auto Mode runs its own nodes.
 resource "aws_eks_node_group" "this" {
+  count = local.auto_mode ? 0 : 1
+
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "${local.cluster}-workers"
   node_role_arn   = aws_iam_role.node.arn
@@ -353,8 +431,13 @@ resource "aws_iam_role" "irsa" {
 }
 
 # ── Ingress ──
+#
+# The controller way: one load balancer for the environment, which the controller in the cluster fills. Under Auto
+# Mode each Ingress of the `alb` class below gets one of its own, so none is built here.
 
 resource "aws_lb" "this" {
+  count = local.auto_mode ? 0 : 1
+
   name               = substr("${local.cluster}-alb", 0, 32)
   internal           = false
   load_balancer_type = "application"
@@ -367,6 +450,8 @@ resource "aws_lb" "this" {
 # Empty until something registers itself. The controller in the cluster fills it from an Ingress; what this
 # module owns is the load balancer being there and reachable at a known name.
 resource "aws_lb_target_group" "default" {
+  count = local.auto_mode ? 0 : 1
+
   name        = substr("${local.cluster}-default", 0, 32)
   port        = 80
   protocol    = "HTTP"
@@ -382,13 +467,15 @@ resource "aws_lb_target_group" "default" {
 }
 
 resource "aws_lb_listener" "http" {
-  load_balancer_arn = aws_lb.this.arn
+  count = local.auto_mode ? 0 : 1
+
+  load_balancer_arn = aws_lb.this[0].arn
   port              = 80
   protocol          = "HTTP"
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.default.arn
+    target_group_arn = aws_lb_target_group.default[0].arn
   }
 }
 
@@ -405,15 +492,18 @@ resource "aws_route53_zone" "this" {
 }
 
 # One record for everything the environment publishes. A component's ingress host is built from this, so a
-# new component needs no DNS change of its own.
+# new component needs no DNS change of its own. Under Auto Mode there is no one load balancer to point at: each
+# Ingress's own is named by whatever publishes its host, such as external-dns.
 resource "aws_route53_record" "wildcard" {
+  count = local.auto_mode ? 0 : 1
+
   zone_id = aws_route53_zone.this.zone_id
   name    = "*.${local.domain}"
   type    = "A"
 
   alias {
-    name                   = aws_lb.this.dns_name
-    zone_id                = aws_lb.this.zone_id
+    name                   = aws_lb.this[0].dns_name
+    zone_id                = aws_lb.this[0].zone_id
     evaluate_target_health = true
   }
 }
@@ -434,4 +524,62 @@ resource "aws_secretsmanager_secret_version" "kubeconfig" {
     cluster               = aws_eks_cluster.this.name
     certificate_authority = try(aws_eks_cluster.this.certificate_authority[0].data, null)
   })
+}
+
+# ── Auto Mode's IngressClass ──
+
+# Configured here rather than by the root, as the namespace module's is: the cluster it reaches is the one this module
+# makes.
+data "aws_eks_cluster_auth" "this" {
+  name = aws_eks_cluster.this.name
+}
+
+provider "kubernetes" {
+  host                   = aws_eks_cluster.this.endpoint
+  cluster_ca_certificate = try(base64decode(aws_eks_cluster.this.certificate_authority[0].data), null)
+  token                  = data.aws_eks_cluster_auth.this.token
+}
+
+# What a component's Ingress names (the `ingress_class` output) for Auto Mode to give it a load balancer. Auto Mode
+# makes none itself.
+resource "kubernetes_ingress_class_v1" "alb" {
+  count = local.auto_mode ? 1 : 0
+
+  metadata {
+    name   = "alb"
+    labels = { "app.kubernetes.io/managed-by" = "lembos" }
+  }
+
+  spec {
+    controller = "eks.amazonaws.com/alb"
+  }
+}
+
+# ── Addresses kept from before load_balancing ──
+
+# These were single resources in 1.0. A count keeps them where they are, rather than replacing an environment's node
+# group and load balancer.
+moved {
+  from = aws_eks_node_group.this
+  to   = aws_eks_node_group.this[0]
+}
+
+moved {
+  from = aws_lb.this
+  to   = aws_lb.this[0]
+}
+
+moved {
+  from = aws_lb_target_group.default
+  to   = aws_lb_target_group.default[0]
+}
+
+moved {
+  from = aws_lb_listener.http
+  to   = aws_lb_listener.http[0]
+}
+
+moved {
+  from = aws_route53_record.wildcard
+  to   = aws_route53_record.wildcard[0]
 }

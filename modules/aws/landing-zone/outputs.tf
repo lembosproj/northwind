@@ -91,13 +91,14 @@ output "irsa_role_arns" {
 
 # ── Ingress ──
 
+# The controller way's load balancer; null under Auto Mode, where each Ingress has its own.
 output "alb_dns_name" {
-  value = aws_lb.this.dns_name
+  value = try(aws_lb.this[0].dns_name, null)
 }
 
 output "alb_zone_id" {
   description = "For an alias record pointing at this load balancer from another zone."
-  value       = aws_lb.this.zone_id
+  value       = try(aws_lb.this[0].zone_id, null)
 }
 
 output "alb_security_group_id" {
@@ -114,6 +115,11 @@ output "ingress_domain" {
     lets one template — `{component}.{environment.outputs.ingress_domain}` — hold in every environment.
   EOT
   value       = local.domain
+}
+
+output "ingress_class" {
+  description = "The IngressClass a component's Ingress names to get a load balancer."
+  value       = local.auto_mode ? kubernetes_ingress_class_v1.alb[0].metadata[0].name : "alb"
 }
 
 output "kubeconfig_secret_ref" {
