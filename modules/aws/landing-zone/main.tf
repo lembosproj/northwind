@@ -294,19 +294,15 @@ resource "aws_eks_cluster" "this" {
 # first plan it is unknown — and a count cannot be derived from an unknown — while on the plan after an
 # emulated apply it is a known empty list, and `identity[0]` then fails the entire plan on an index. Only
 # something answerable before the cluster exists can decide this, which is why it is a variable.
-data "tls_certificate" "oidc" {
-  count = var.irsa_enabled ? 1 : 0
-
-  url = aws_eks_cluster.this.identity[0].oidc[0].issuer
-}
-
+#
+# No thumbprint: IAM reads the issuer's own when none is given. Reading it here made the runner reach the issuer as
+# well, and an emulator's certificate does not name the issuer's host.
 resource "aws_iam_openid_connect_provider" "this" {
   count = var.irsa_enabled ? 1 : 0
 
-  url             = aws_eks_cluster.this.identity[0].oidc[0].issuer
-  client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = [data.tls_certificate.oidc[0].certificates[0].sha1_fingerprint]
-  tags            = local.tags
+  url            = aws_eks_cluster.this.identity[0].oidc[0].issuer
+  client_id_list = ["sts.amazonaws.com"]
+  tags           = local.tags
 }
 
 resource "aws_eks_node_group" "this" {
