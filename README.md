@@ -65,6 +65,16 @@ Creating it downloaded `<client id>.pem` once. The repository (or the organisati
 A component owned outside Commerce Tribe, such as `platform/order-flow-monitor`, is out of the account's reach.
 Building one here would need an owner group above both, or a second account.
 
+## Refreshing the documentation
+
+Each catalog entity's documentation is a folder under [`docs/`](docs/README.md). `docs.yml` can tell the platform which
+of those files a push to `main` changed, and the platform then reads again only the folders that hold them, through the
+platform's [Lembos CI action](https://github.com/lembosproj/lembos-action).
+
+The step and its push trigger are commented out, because no live installation reads this repository yet. To turn them on,
+set the secrets and variables above and uncomment both. The same service account serves: **Maintainer** holds
+`catalog:documentation:refresh`, and the step needs no reach over the entities' owners.
+
 ## The versions the seed expects
 
 Every package starts at 1.0.0 in this history; the seed pins each at the version below:
