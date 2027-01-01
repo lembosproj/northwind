@@ -1,0 +1,34 @@
+name: docs
+
+# Tells a Lembos platform which files under docs/ a push changed, so that it reads again the documentation of the
+# catalog entities kept there, and a merge shows in their Docs tabs without anyone pressing Read again.
+#
+# Off until a platform reads this repository: no live installation does yet. To turn it on, set the secrets and
+# variables the README lists under "Registering builds with the platform", then uncomment the push trigger and the
+# step. The platform must run 1.3.0 or later.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths: ['docs/**']
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history, so that the step can compare the push's two commits. Without the earlier one it cannot tell
+      # which files changed, and everything read from this branch is read again.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # - uses: lembosproj/lembos-action@v1.3.0
+      #   with:
+      #     command: refresh-documentation
+      #     client-id: ${{ secrets.LEMBOS_CLIENT_ID }}
+      #     private-key: ${{ secrets.LEMBOS_PRIVATE_KEY }}
+      #     identity-url: ${{ vars.LEMBOS_IDENTITY_URL }}
+      #     orchestrator-url: ${{ vars.LEMBOS_ORCHESTRATOR_URL }}
