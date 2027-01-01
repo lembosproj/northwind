@@ -1,5 +1,9 @@
 # Northwind
 
+[![apps](https://github.com/lembosproj/northwind/actions/workflows/apps.yml/badge.svg?branch=main)](https://github.com/lembosproj/northwind/actions/workflows/apps.yml)
+[![charts](https://github.com/lembosproj/northwind/actions/workflows/charts.yml/badge.svg)](https://github.com/lembosproj/northwind/actions/workflows/charts.yml)
+[![modules](https://github.com/lembosproj/northwind/actions/workflows/modules.yml/badge.svg)](https://github.com/lembosproj/northwind/actions/workflows/modules.yml)
+
 The software the Lembos sample organisation runs: the workloads, the Helm charts that deploy them, and the
 Terraform modules that build where they run. One repository, so a change that crosses them — a chart taking the
 dependencies an app reports — is one change.
